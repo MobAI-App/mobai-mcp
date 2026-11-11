@@ -310,7 +310,7 @@ const DEVICE_AUTOMATION_REF = `<device-automation-reference>
 
   <action name="navigate">
     <field name="target" required="yes">home, back, recent_apps</field>
-    <platform name="ios">back/recent_apps not supported — use swipe gestures.</platform>
+    <platform name="ios">back taps the navigation bar's back button, or swipes in from the left edge on a screen without one. recent_apps not supported - use swipe gestures.</platform>
     <example>{"action": "navigate", "target": "home"}</example>
   </action>
 

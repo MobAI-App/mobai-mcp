@@ -57,9 +57,10 @@ function ensureScreenshotDir(): void {
   }
 }
 
-function screenshotToFile(body: any): string {
+/** The file the screenshot API's answer is in ("" when it names none), and the sentence that says so. */
+function savedScreenshot(body: any): { file: string; text: string } {
   if (body?.path) {
-    return `Screenshot saved to ${body.path}`;
+    return { file: body.path, text: `Screenshot saved to ${body.path}` };
   }
   // Fallback: base64 mode
   if (body?.data) {
@@ -69,9 +70,40 @@ function screenshotToFile(body: any): string {
     const filename = `screenshot_${Date.now()}.${ext}`;
     const filePath = path.join(SCREENSHOT_DIR, filename);
     fs.writeFileSync(filePath, imgData);
-    return `Screenshot saved to ${filePath}`;
+    return { file: filePath, text: `Screenshot saved to ${filePath}` };
   }
-  return JSON.stringify(body, null, 2);
+  return { file: "", text: JSON.stringify(body, null, 2) };
+}
+
+function screenshotToFile(body: any): string {
+  return savedScreenshot(body).text;
+}
+
+// The largest screenshot file get_screenshot answers with as an image. A larger
+// one is answered with its path only, so the reply stays inside clients' response limits.
+const MAX_INLINE_SCREENSHOT = 1 << 20;
+
+/** get_screenshot's reply: the image itself with the saved file's path, so the caller sees it without reading the file. */
+function screenshotResult(body: any) {
+  const { file, text } = savedScreenshot(body);
+  const ext = path.extname(file).toLowerCase();
+  const mimeType = ext === ".png" ? "image/png" : ext === ".jpg" || ext === ".jpeg" ? "image/jpeg" : "";
+  if (mimeType) {
+    try {
+      const raw = fs.readFileSync(file);
+      if (raw.length > 0 && raw.length <= MAX_INLINE_SCREENSHOT) {
+        return {
+          content: [
+            { type: "text" as const, text },
+            { type: "image" as const, data: raw.toString("base64"), mimeType },
+          ],
+        };
+      }
+    } catch {
+      // The file is not readable from here: the path is the answer.
+    }
+  }
+  return textResult(text);
 }
 
 // ---------------------------------------------------------------------------
@@ -306,8 +338,8 @@ const server = new Server(
   { name: "mobai", version: "1.0.0" },
   {
     capabilities: { tools: {}, resources: {} },
-    instructions: `MobAI controls Android and iOS devices. Before starting any device task, read the relevant MCP resources:
-- mobai://reference/device-automation — how to control devices (read before ANY device interaction)
+    instructions: `MobAI controls Android and iOS devices. Its MCP resources, and when to read each:
+- mobai://reference/device-automation - the full device control reference. The execute_dsl tool description covers the common cases, so read this the first time you need something it does not make obvious
 - mobai://reference/testing — .mob script syntax (read ONLY when user asks to create or fix test scripts)
 - mobai://reference/debugging — how to attach lldb, set breakpoints, inspect state (read before ANY debug_* tool)
 Check available skills in current work directory and load any relevant to the user's request.`,
@@ -387,7 +419,7 @@ const TOOLS = [
   {
     name: "get_screenshot",
     description:
-      "Capture a fast, low-quality screenshot for LLM visual analysis. Returns the file path to the saved image. The image may be downscaled by an integer factor so its long edge stays ≤ 2000px; when that happens the response includes a scale factor — multiply any coordinates you read off the image by that factor before using them in device actions (tap, swipe, drag, long-press, etc.). UI tree coordinates are already in device pixels, do not scale those. Use this for AI/LLM processing only — for full-quality screenshots use save_screenshot instead. For tap coordinates of what is on screen (OCR text + named icons), use execute_dsl observe with screenshot/ocr instead.",
+      "Capture a fast, low-quality screenshot for LLM visual analysis. Returns the image itself, with the path of the saved file (the path alone when the image is too large to send). The image may be downscaled by an integer factor so its long edge stays ≤ 2000px; when that happens the response includes a scale factor — multiply any coordinates you read off the image by that factor before using them in device actions (tap, swipe, drag, long-press, etc.). UI tree coordinates are already in device pixels, do not scale those. Use this for AI/LLM processing only — for full-quality screenshots use save_screenshot instead. For tap coordinates of what is on screen (OCR text + named icons), use execute_dsl observe with screenshot/ocr instead.",
     inputSchema: {
       type: "object" as const,
       properties: { device_id: { type: "string", description: "Device ID" } },
@@ -467,8 +499,8 @@ const TOOLS = [
   {
     name: "execute_dsl",
     description: `Three rules that decide whether this tool is fast or slow, plus how to recover from the most common failure. They live here, not only in the reference, because agents that never open the reference default to the slow shape (measured: one step per call and 4x the screenshots):
-1. BATCH. Pack every step you can confidently predict into ONE call, and end the script with wait_for plus observe to see the result. Split only when the next step depends on screen content you have not seen yet.
-2. Prefer observe with "ui_tree" over screenshots. The tree is faster and far cheaper in context; use a screenshot only for genuinely visual checks (layout, colour, images).
+1. BATCH. Pack every step you can confidently predict into ONE call, and end the script with wait_for plus observe to see the result. Split only when the next step depends on screen content you have not seen yet. The same goes for wait_for: a wait on guessed text runs to its full timeout when the app is on another screen. After open_app on an app you have not observed yet, end with {"action":"wait_for","stable":true} and observe instead.
+2. Prefer observe with "ui_tree" over screenshots. The tree is faster and far cheaper in context; use a screenshot only for genuinely visual checks (layout, colour, images). Keep the tree small: "compact":true drops coordinates and indentation (about half the tokens, fine when you target by id or text), and "filter":{"text_regex":"..."} returns only the matching elements.
 3. TARGET BY PREDICATE, not coordinates. A predicate is precise and survives re-renders, scrolling and other screen sizes; a raw point is none of those, and a coordinate tap reports success even when it lands on the wrong element. Fall back to coords only when the element appears in neither the ui_tree nor OCR (observe with "ocr").
 4. On NO_MATCH (the most common failure by far), read the error before retrying: it lists "candidates". An off-screen candidate cannot be tapped, scroll with to_element to bring it into view; add "fully_visible":true when the element is present but cut off by a toolbar or the screen edge, since a partly covered control does not reliably accept a tap. Empty candidates means the element is genuinely absent or not rendered yet, so observe or wait_for instead of guessing another predicate.
 
@@ -765,7 +797,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       // Screenshots
       case "get_screenshot": {
         const body = await doGet(`/devices/${args?.device_id}/screenshot?low_quality=true`);
-        return textResult(screenshotToFile(body));
+        return screenshotResult(body);
       }
 
       case "save_screenshot": {
