@@ -290,7 +290,7 @@ const DEVICE_AUTOMATION_REF = `<device-automation-reference>
   <action name="press_key">
     <field name="key" required="yes"/>
     <platform name="android">enter, tab, delete, escape, volume_up, volume_down, home, back, recent_apps, mute, power, play_pause, next, previous</platform>
-    <platform name="ios">enter, tab, delete, home, volume_up, volume_down (no back/recent_apps — use swipe gestures)</platform>
+    <platform name="ios">enter, tab, delete, home, volume_up, volume_down, power, recent_apps, action, camera_control. power (side button: lock/wake) and recent_apps (app switcher) need a simulator or an iPhone on iOS 27+; action and camera_control an iPhone on iOS 27+. No back key - use navigate back.</platform>
     <note>Dismiss keyboard: press_key enter (submits), tap Done/Cancel button, or Android press_key back.</note>
     <example>{"action": "press_key", "key": "enter"}</example>
   </action>
@@ -310,7 +310,7 @@ const DEVICE_AUTOMATION_REF = `<device-automation-reference>
 
   <action name="navigate">
     <field name="target" required="yes">home, back, recent_apps</field>
-    <platform name="ios">back taps the navigation bar's back button, or swipes in from the left edge on a screen without one. recent_apps not supported - use swipe gestures.</platform>
+    <platform name="ios">back taps the navigation bar's back button, or swipes in from the left edge on a screen without one. recent_apps opens the app switcher on a simulator or an iPhone on iOS 27+.</platform>
     <example>{"action": "navigate", "target": "home"}</example>
   </action>
 
@@ -390,7 +390,7 @@ const DEVICE_AUTOMATION_REF = `<device-automation-reference>
   </action>
 
   <action name="fold">
-    Opens or closes a foldable iOS simulator. The step returns once the device has settled on its new screen, so the next observe, tap or screenshot already works on the screen in use, and the screen size changes with it. Closing moves the running app to the outer screen; opening moves it back to the inner one. Fails on any device that is not a foldable iOS simulator. Re-observe after folding: element positions from before the fold are no longer valid.
+    Opens or closes a foldable iOS simulator, or a foldable iPhone on iOS 27+. The step returns once the device has settled on its new screen, so the next observe, tap or screenshot already works on the screen in use, and the screen size changes with it. Closing moves the running app to the outer screen; opening moves it back to the inner one. Fails on any device that is not foldable. Re-observe after folding: element positions from before the fold are no longer valid.
     <field name="state" required="one of state or angle">closed (0 degrees), book (half open, about 100) or open (180)</field>
     <field name="angle" required="one of state or angle">Hinge angle in degrees, 0 to 180. The inner screen is in use from roughly 90 up. Wins when both are given.</field>
     <example>{"action": "fold", "state": "closed"}</example>
@@ -685,7 +685,7 @@ const TESTING_REF = `<testing-reference>
     set_location 40.7128,-74.0060       — simulate GPS location (lat,lon)
     reset_location                      — stop location simulation
     open_link "myapp://profile/42"      - open a URL or deep link (routes to the app)
-    fold closed                         - open or close a foldable iOS simulator: closed, book, open or degrees (fold 90)
+    fold closed                         - open or close a foldable iOS simulator or iPhone: closed, book, open or degrees (fold 90)
     set_permissions com.app camera=allow - grant/revoke/reset app permissions: allow, deny, unset (sims, Android)
     select_picker type:PickerWheel [1] "March" - turn a picker wheel (iOS) or NumberPicker (Android) to the row's text; target the wheel, not its container
     biometrics match faceid             - match, nomatch, enroll, unenroll; faceid or touchid on iOS sims, fingerprint on Android (match/nomatch)
