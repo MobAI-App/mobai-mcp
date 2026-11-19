@@ -105,8 +105,8 @@ const DEVICE_AUTOMATION_REF = `<device-automation-reference>
   </ocr-fallback>
 
   <execution-modes>
-    Default (explore mode): only the last observe in a script runs — earlier observes are skipped. This is the right mode for the typical pattern: actions first, then one observe at the end to see the result. If a step fails, the error includes a debug UI tree so you don't need a separate observe.
-    Deterministic mode: every observe runs. Use only when you need to capture screen state between actions within a single script (rare — prefer separate execute_dsl calls so you can reason between steps).
+    Default (explore mode): only the last observe in a script runs — earlier observes come back as "skipped": true with a "skip_reason", which is not a failure. This is the right mode for the typical pattern: actions first, then one observe at the end to see the result. If a step fails, the error includes a debug UI tree so you don't need a separate observe.
+    Deterministic mode ({"version": "0.2", "mode": "deterministic", "steps": [...]}): every observe runs. Use only when you need to capture screen state between actions within a single script (rare — prefer separate execute_dsl calls so you can reason between steps).
   </execution-modes>
 
   <workflow>Observe screen → plan → act via execute_dsl → verify (end script with wait_for stable + observe) → repeat until done.</workflow>
