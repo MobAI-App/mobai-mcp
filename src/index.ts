@@ -406,11 +406,13 @@ const TOOLS = [
   {
     name: "release_device",
     description:
-      "Release device lease(s) held by this session. With device_id, releases that device's lease; without, releases every lease this session holds. Succeeds quietly if nothing is held.",
+      "Release device lease(s) held by this session. With device_id, releases that device's lease; without, releases every lease this session holds. Succeeds quietly if nothing is held. With force, frees a lease this session does not hold (its token was lost, for example by an earlier session that died): give device_id and holder, the holder a DEVICE_IN_USE error names. Force works only when the user allowed force release in MobAI; when it is off, the error says how the user turns it on, so ask them.",
     inputSchema: {
       type: "object" as const,
       properties: {
         device_id: { type: "string", description: "Device to release. Empty = release all devices claimed by this session." },
+        force: { type: "boolean", description: "Free the lease on device_id whose holder is holder, without its token." },
+        holder: { type: "string", description: "With force: the lease's holder, as a DEVICE_IN_USE error names it." },
       },
       required: [],
     },
@@ -770,7 +772,22 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
 
       case "release_device": {
-        const deviceId = (args?.device_id as string) || "";
+        const deviceId = (args?.device_id as string) || (args?.device as string) || "";
+        if (args?.force === true) {
+          const holder = (args?.holder as string) || "";
+          if (!deviceId) throw new Error("force needs device_id");
+          if (!holder) throw new Error("force needs holder: the holder a DEVICE_IN_USE error names");
+          const { status, body } = await doRequestRaw("POST", "/devices/release", { device: deviceId, holder, force: true }, "");
+          if (status >= 400) {
+            throw new Error(typeof body?.error === "string" && body.error ? body.error : `HTTP ${status}: ${JSON.stringify(body)}`);
+          }
+          // A token this process still had for the device is dead now.
+          leases.delete(deviceId);
+          if (body?.status === "kept") {
+            return textResult(`Kept ${deviceId}: it stays claimed for its App Builder session until the user frees it.`);
+          }
+          return textResult(`Lease on ${deviceId} (holder ${holder}) released.`);
+        }
         if (deviceId) {
           const token = leases.get(deviceId);
           if (!token) return textResult(`No lease held by this session for device ${deviceId}.`);
@@ -986,6 +1003,9 @@ function shutdown(exitCode?: number): void {
 
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
+// A closed terminal sends SIGHUP; without a handler Node exits at once and
+// the leases stay until the idle timeout.
+process.on("SIGHUP", () => shutdown(0));
 // StdioServerTransport does not watch for stdin EOF (the normal way an MCP
 // client ends a stdio session), so watch it here; the pending release fetches
 // keep the event loop alive until they settle, then the process exits.
