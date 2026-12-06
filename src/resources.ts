@@ -424,6 +424,13 @@ const DEVICE_AUTOMATION_REF = `<device-automation-reference>
     <example>{"action": "biometrics", "state": "nomatch", "sensor": "fingerprint"}</example>
   </action>
 
+  <action name="rotate">
+    Turns the device to an orientation: iOS simulators and iPhones (a foldable iPhone included), Android emulators and phones. The app in front decides whether its screen follows; one locked to portrait stays portrait. Android knows portrait and landscape only, so landscape-left and landscape-right both turn it to landscape. Steps after it measure against the new screen size.
+    <field name="state" required="yes">portrait, landscape (same as landscape-left), landscape-right or portrait-upside-down</field>
+    <example>{"action": "rotate", "state": "landscape"}</example>
+    <example>{"action": "rotate", "state": "portrait"}</example>
+  </action>
+
   <action name="siri">
     iOS only. Sends a voice command to Siri service on iOS devices. Auto-approves consent dialogs, captures Siri's response text, then dismisses the Siri UI.
     Use for triggering SiriKit intents and App Shortcuts registered by apps (media playback, messaging, banking shortcuts, etc.).
@@ -692,6 +699,7 @@ const TESTING_REF = `<testing-reference>
     set_permissions com.app camera=allow - grant/revoke/reset app permissions: allow, deny, unset (sims, Android)
     select_picker type:PickerWheel [1] "March" - turn a picker wheel (iOS) or NumberPicker (Android) to the row's text; target the wheel, not its container
     biometrics match faceid             - match, nomatch, enroll, unenroll; faceid or touchid on iOS sims, fingerprint on Android (match/nomatch)
+    rotate landscape                    - portrait, landscape, landscape-right, portrait-upside-down (iOS, Android)
     siri "Search YouTube for cats"      — invoke Siri with voice command (iOS only)
     observe                             — observe screen
     screenshot "dir"                    - save screenshot into dir (optional; filename auto)
