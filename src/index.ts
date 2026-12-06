@@ -83,27 +83,158 @@ function screenshotToFile(body: any): string {
 // one is answered with its path only, so the reply stays inside clients' response limits.
 const MAX_INLINE_SCREENSHOT = 1 << 20;
 
+/** A screenshot file as an image to answer with, or null when it is not a picture, cannot be read from here, or is larger than MAX_INLINE_SCREENSHOT. */
+function inlineImage(file: string): { data: string; mimeType: string } | null {
+  const ext = path.extname(file).toLowerCase();
+  const mimeType = ext === ".png" ? "image/png" : ext === ".jpg" || ext === ".jpeg" ? "image/jpeg" : "";
+  if (!mimeType) return null;
+  try {
+    const raw = fs.readFileSync(file);
+    if (raw.length > 0 && raw.length <= MAX_INLINE_SCREENSHOT) {
+      return { data: raw.toString("base64"), mimeType };
+    }
+  } catch {
+    // The file is not readable from here: the path is the answer.
+  }
+  return null;
+}
+
 /** get_screenshot's reply: the image itself with the saved file's path, so the caller sees it without reading the file. */
 function screenshotResult(body: any) {
   const { file, text } = savedScreenshot(body);
-  const ext = path.extname(file).toLowerCase();
-  const mimeType = ext === ".png" ? "image/png" : ext === ".jpg" || ext === ".jpeg" ? "image/jpeg" : "";
-  if (mimeType) {
-    try {
-      const raw = fs.readFileSync(file);
-      if (raw.length > 0 && raw.length <= MAX_INLINE_SCREENSHOT) {
-        return {
-          content: [
-            { type: "text" as const, text },
-            { type: "image" as const, data: raw.toString("base64"), mimeType },
-          ],
-        };
-      }
-    } catch {
-      // The file is not readable from here: the path is the answer.
-    }
+  const image = inlineImage(file);
+  if (image) {
+    return {
+      content: [
+        { type: "text" as const, text },
+        { type: "image" as const, ...image },
+      ],
+    };
   }
   return textResult(text);
+}
+
+// ---------------------------------------------------------------------------
+// execute_dsl
+// ---------------------------------------------------------------------------
+
+// The version a script gets when the call names none.
+const DSL_SCRIPT_VERSION = "0.2";
+
+/**
+ * dslScript builds the DSL script an execute_dsl call asks for.
+ *
+ * The steps come as JSON in "steps" (with optional "params" and "on_fail"
+ * beside them), or, from older callers, as a JSON string in "commands" (a
+ * script object or a bare array of steps). A script without a version gets
+ * DSL_SCRIPT_VERSION. Steps as JSON spare the agent the wrapper and the
+ * escaped quotes of a string, a third of what it wrote per call.
+ *
+ * Unless "observe" is false, the script ends with the screen: a stability
+ * wait, then the visible ui_tree. An observe of the agent's own as the last
+ * step replaces that default and gets the wait before it. Agents wrote both
+ * steps into nearly every call.
+ */
+function dslScript(args: Record<string, unknown>): Record<string, any> {
+  let script: Record<string, any> = {};
+  if (args.steps != null) {
+    if (!Array.isArray(args.steps)) throw new Error("steps must be an array of step objects");
+    // Script-wide options (params, on_fail, alerts, settle, mode, ...) sit
+    // beside steps; the call's own arguments do not go into it.
+    for (const [k, v] of Object.entries(args)) {
+      if (k === "device_id" || k === "observe" || k === "commands" || v == null) continue;
+      script[k] = v;
+    }
+  } else if (args.commands != null) {
+    let parsed: unknown = args.commands;
+    if (typeof parsed === "string") {
+      try {
+        parsed = JSON.parse(parsed);
+      } catch (err) {
+        throw new Error(`invalid DSL JSON: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (Array.isArray(parsed)) script.steps = parsed;
+    else if (parsed && typeof parsed === "object") script = parsed as Record<string, any>;
+    else throw new Error("commands must be a script object or an array of steps");
+  } else {
+    throw new Error("steps is required");
+  }
+  if (!("version" in script)) script.version = DSL_SCRIPT_VERSION;
+  // The agent read a still screen and thought before this call, so a tap that
+  // starts it need not wait for the screen to settle.
+  script.first_tap_unsettled = true;
+  if (args.observe !== false) endWithScreen(script);
+  return script;
+}
+
+/** endWithScreen makes a script's last steps a stability wait and an observe: the agent's own observe when the script ends with one, else the visible tree. */
+function endWithScreen(script: Record<string, any>) {
+  const steps = script.steps;
+  if (!Array.isArray(steps) || steps.length === 0) return;
+  const action = (s: any) => (s && typeof s === "object" && typeof s.action === "string" ? s.action : "");
+  const stable = { action: "wait_for", stable: true, timeout_ms: 3000 };
+  const last = steps.length - 1;
+  if (action(steps[last]) === "observe") {
+    if (last > 0 && action(steps[last - 1]) === "wait_for") return;
+    script.steps = [...steps.slice(0, last), stable, steps[last]];
+    return;
+  }
+  script.steps = [...steps, stable, { action: "observe", include: ["ui_tree"], only_visible: true }];
+}
+
+/**
+ * trimDSLReply drops what an agent never reads from a DSL reply: each step's
+ * timing and position fields, a success flag that is true, empty results, the
+ * total time, and the metadata summary when the script's last step returned
+ * the whole tree it summarises (an observe with no filter, as the summary
+ * comes from the screen the script ended on). Every reply token is billed
+ * when the agent first reads it. Failures, errors, debug trees, warnings and
+ * results stay whole. A reply that is not a DSL result comes back unchanged.
+ */
+function trimDSLReply(body: any, script: Record<string, any>): any {
+  if (!body || typeof body !== "object" || !Array.isArray(body.step_results)) return body;
+  const steps: any[] = body.step_results;
+  let lastTree = false;
+  steps.forEach((step, i) => {
+    if (!step || typeof step !== "object") return;
+    delete step.started_at_ms;
+    delete step.duration_ms;
+    delete step.step_index;
+    if (step.success === true) delete step.success;
+    const result = step.result;
+    if (result && typeof result === "object" && Object.keys(result).length === 0) delete step.result;
+    if (i === steps.length - 1 && result?.observations && typeof result.observations === "object") {
+      for (const side of Object.values<any>(result.observations)) {
+        if (side && typeof side === "object" && side.ui_tree != null) lastTree = true;
+      }
+    }
+  });
+  delete body.total_time_ms;
+  if (lastTree && lastStepUnfiltered(script, steps.length)) delete body.metadata;
+  // Compact: indentation would add tokens to every reply.
+  return JSON.stringify(body);
+}
+
+/** Whether the script's step behind the reply's last result (of n) asked for its tree without a filter. Unknown counts as filtered, so the summary stays. */
+function lastStepUnfiltered(script: Record<string, any>, n: number): boolean {
+  const steps = script.steps;
+  if (!Array.isArray(steps) || n < 1 || n > steps.length) return false;
+  const step = steps[n - 1];
+  return !!step && typeof step === "object" && !("filter" in step);
+}
+
+/** The screenshot files the top-level steps of a DSL result saved into their observations (observe, audit), in step order. */
+function observedScreenshots(body: any): string[] {
+  const files: string[] = [];
+  if (!body || !Array.isArray(body.step_results)) return files;
+  for (const step of body.step_results) {
+    for (const side of ["native", "web"]) {
+      const file = step?.result?.observations?.[side]?.screenshot;
+      if (typeof file === "string" && file !== "") files.push(file);
+    }
+  }
+  return files;
 }
 
 // ---------------------------------------------------------------------------
@@ -500,22 +631,31 @@ const TOOLS = [
   // DSL execution
   {
     name: "execute_dsl",
-    description: `Three rules that decide whether this tool is fast or slow, plus how to recover from the most common failure. They live here, not only in the reference, because agents that never open the reference default to the slow shape (measured: one step per call and 4x the screenshots):
-1. BATCH. Pack every step you can confidently predict into ONE call, and end the script with wait_for plus observe to see the result. Split only when the next step depends on screen content you have not seen yet. The same goes for wait_for: a wait on guessed text runs to its full timeout when the app is on another screen. After open_app on an app you have not observed yet, end with {"action":"wait_for","stable":true} and observe instead.
-2. Prefer observe with "ui_tree" over screenshots. The tree is faster and far cheaper in context; use a screenshot only for genuinely visual checks (layout, colour, images). Keep the tree small: "compact":true drops coordinates and indentation (about half the tokens, fine when you target by id or text), and "filter":{"text_regex":"..."} returns only the matching elements.
-3. TARGET BY PREDICATE, not coordinates. A predicate is precise and survives re-renders, scrolling and other screen sizes; a raw point is none of those, and a coordinate tap reports success even when it lands on the wrong element. Fall back to coords only when the element appears in neither the ui_tree nor OCR (observe with "ocr").
-4. On NO_MATCH (the most common failure by far), read the error before retrying: it lists "candidates". An off-screen candidate cannot be tapped, scroll with to_element to bring it into view; add "fully_visible":true when the element is present but cut off by a toolbar or the screen edge, since a partly covered control does not reliably accept a tap. Empty candidates means the element is genuinely absent or not rendered yet, so observe or wait_for instead of guessing another predicate.
+    description: `The primary tool for all device interaction: runs a batch of DSL steps (tap, type, swipe, observe, launch apps, assertions, web automation and more) on a device. Four rules decide whether it is fast and how to recover:
+1. BATCH. Put every step you can predict into ONE call. Every call answers with the screen it ended on (its visible ui_tree, read once the screen is still), so do not end with observe or wait_for stable; add an observe step only to ask for something else (a screenshot, ocr, a filter, compact), which then replaces that answer; pass "observe":false when you do not need the screen. No wait_for between steps on the same screen. A step does not wait for its target to appear: after a step that opens another screen, sheet or menu, wait_for the element the next step acts on (it returns as soon as that shows). Split only where the next step depends on content you have not seen; a wait_for on guessed text runs to its full timeout when the app is elsewhere. Never add delay: a step returns once its action is done, and a result to wait for is a wait_for on the element it should show. Turn a picker wheel (date, time) with select_picker, not swipes.
+2. Observe "ui_tree", not screenshots: faster and far cheaper. A screenshot only for visual checks (layout, colour, images). "compact":true drops coordinates and indentation (about half the tokens; fine when you target by id or text); "filter":{"text_regex":"..."} returns only matching elements.
+3. TARGET BY PREDICATE, not coordinates: it survives re-renders, scrolling and screen sizes, while a coordinate tap reports success even on the wrong element. Coords only for an element in neither the ui_tree nor OCR (observe with "ocr"). A switch or checkbox: {"action":"toggle","predicate":{...},"state":"on"}, never tap; it presses the switch the way it needs and leaves it in that state.
+4. On NO_MATCH (the most common failure), read the error's "candidates" before retrying. Off-screen: scroll with to_element; cut off by a toolbar or the screen edge: add "fully_visible":true (a partly covered control does not reliably take a tap). No candidates: the element is absent or not rendered yet, so observe or wait_for instead of guessing another predicate.
 
-The example below is the full command surface. For richer semantics - per-action defaults, platform notes, retry/failure strategies, observe and scroll guidance, web/OCR caveats - read the MCP resource mobai://reference/device-automation. Read it the first time you hit anything the example doesn't make obvious.
+UI bugs on the current screen: a single {"action":"audit"} step returns findings (touch targets, clipping, alignment, spacing, safe area, accessibility) and an annotated screenshot whose red boxes carry the findings' element ids. Findings are evidence, not verdicts: check them against the screenshot.
 
-Execute a batch of DSL commands on a device. This is the primary tool for all device interaction - tap, type, swipe, observe, launch apps, assertions, web automation, and more.
+Input: "steps", a JSON array of step objects (not a string). Optional script-wide "params" (defaults, substituted as \${name}) and "on_fail" (abort|skip|retry|replan|require_user; retry takes max_retries, retry_delay_ms, fallback_strategy); any step may carry its own "on_fail".
 
-To find visual/UI bugs on the current screen, run a single {"action":"audit"} step: it returns deterministic findings (touch targets, clipping, alignment, spacing, safe area, accessibility) plus an annotated screenshot whose red boxes are labelled with the element ids in the findings. Findings are evidence, not verdicts - cross-check the annotated screenshot to decide which are real bugs.
-
-Input: JSON string with "version": "0.2" and a "steps" array. Optional script-wide "params" (declared defaults, substituted as \${name}) and "on_fail" (strategy: abort|skip|retry|replan|require_user; retry also takes max_retries, retry_delay_ms, fallback_strategy). Any step may carry its own "on_fail".
-
-Every action below appears at least once - this is the full command surface (semantics, defaults, and platform notes are in mobai://reference/device-automation):
-{"version":"0.2","params":{"query":"shoes"},"on_fail":{"strategy":"retry","max_retries":2,"retry_delay_ms":1000,"fallback_strategy":{"strategy":"skip"}},"steps":[
+The "steps" parameter's description shows every action and every predicate field. Defaults, platform notes, retry, observe, scroll, web and OCR details are in the MCP resource mobai://reference/device-automation: read it the first time you need something this does not make obvious.`,
+    // Claude Code loads a tool marked so with the session instead of behind
+    // its tool search, so an agent's first device call needs no search turn.
+    // It keeps at most 4,096 characters of such a tool's description: what is
+    // longer goes in a parameter's description.
+    _meta: { "anthropic/alwaysLoad": true },
+    inputSchema: {
+      type: "object" as const,
+      properties: {
+        device_id: { type: "string", description: "Device ID" },
+        steps: {
+          type: "array",
+          items: { type: "object" },
+          description: `The steps, as a JSON array of step objects (not a string). Every action appears in this example at least once:
+[
   {"action":"open_app","bundle_id":"com.apple.Preferences","fresh":true,"debug":false},
   {"action":"kill_app","bundle_id":"com.apple.mobilesafari"},
   {"action":"open_link","url":"myapp://profile/42"},
@@ -530,6 +670,10 @@ Every action below appears at least once - this is the full command surface (sem
   {"action":"type_secret","secret_id":"test-account-password","predicate":{"type":"input","text_contains":"Password"}},
   {"action":"clear","predicate":{"type":"input"}},
   {"action":"toggle","predicate":{"type":"switch","text_contains":"Wi-Fi"},"state":"on"},
+  {"action":"select_picker","predicate":{"type":"PickerWheel","index":1},"value":"March"},
+  {"action":"hide_keyboard"},
+  {"action":"copy_text","predicate":{"text_contains":"Order #"}},
+  {"action":"paste_text"},
   {"action":"press_key","key":"enter"},
   {"action":"swipe","direction":"up","distance":"medium"},
   {"action":"swipe","from_coords":{"x":200,"y":600},"to_coords":{"x":200,"y":200},"duration_ms":300},
@@ -539,16 +683,18 @@ Every action below appears at least once - this is the full command surface (sem
   {"action":"drag","from_coords":{"x":100,"y":400},"to_coords":{"x":300,"y":400}},
   {"action":"drag_path","points":[{"x":100,"y":400,"duration_ms":200},{"x":150,"y":300,"duration_ms":150},{"x":300,"y":500,"duration_ms":300}]},
   {"action":"navigate","target":"home"},
+  {"action":"rotate","state":"landscape"},
+  {"action":"set_permissions","bundle_id":"com.example.app","permissions":{"location":"allow"}},
+  {"action":"biometrics","state":"match"},
   {"action":"set_location","lat":40.7128,"lon":-74.0060},
   {"action":"reset_location"},
   {"action":"siri","prompt":"Search YouTube for cat videos"},
   {"action":"if_exists","predicate":{"text":"Allow"},"then":[{"action":"tap","predicate":{"text":"Allow"}}],"else":[{"action":"tap","predicate":{"text":"Don't Allow"}}]},
   {"action":"repeat","times":"3","body":[{"action":"tap","predicate":{"text":"Increment"}}]},
-  {"action":"repeat","while":{"text":"Loading"},"max_iterations":20,"body":[{"action":"delay","duration_ms":500}]},
   {"action":"run_script","script":"var r = http.get('https://api.example.com/seed'); vars.seed_id = JSON.parse(r.body).id;"},
   {"action":"eval_script","script":"1 + 1","store_as":"two"},
   {"action":"delay","duration_ms":1000},
-  {"action":"wait_for","predicate":{"text":"Welcome"},"timeout_ms":5000,"poll_interval_ms":500},
+  {"action":"wait_for","predicate":{"text":"Welcome"},"timeout_ms":5000,"poll_interval_ms":100},
   {"action":"assert_exists","predicate":{"text":"Success"},"timeout_ms":3000},
   {"action":"assert_not_exists","predicate":{"text":"Error"}},
   {"action":"assert_count","predicate":{"type":"cell"},"count":5},
@@ -563,21 +709,33 @@ Every action below appears at least once - this is the full command surface (sem
   {"action":"type","context":"web","predicate":{"css_selector":"input#email"},"text":"user@example.com","clear_first":true},
   {"action":"execute_js","context":"web","script":"return document.title","async":false},
   {"action":"screenshot","file_path":"/tmp/mobai","name":"final_state"},
-  {"action":"wait_for","stable":true,"timeout_ms":3000},
-  {"action":"observe","include":["ui_tree"],"only_visible":true,"filter":{"text_regex":"Settings|Wi-Fi"},"store_as":"end_state"},
-  {"action":"audit"}
-]}
+  {"action":"audit"},
+  {"action":"observe","include":["ui_tree","screenshot"],"only_visible":true,"compact":true,"filter":{"text_regex":"Settings|Wi-Fi"},"store_as":"end_state"}
+]
+The last step above is an observe of its own, which replaces the screen every call answers with.
 
 Predicate - object passed in a step's "predicate"/"from"/"to_element". Combine fields (AND); prefer text_contains over exact text. All native fields:
 {"text":"exact","text_contains":"substr","text_starts_with":"prefix","text_regex":"\\d+ items","value":"typed value","value_contains":"typed substr","type":"button|input|switch|text|image|cell|scrollview","accessibility_id":"login_btn","enabled":true,"visible":true,"selected":false,"index":0,"bounds_hint":"top_half|bottom_half|left_half|right_half|center","near":{"text_contains":"Email","direction":"below|above|left|right|any","max_distance":100},"parent_of":{"text":"child label"}}
 Web predicate (context:"web") uses instead: {"css_selector":"button.submit"}.`,
-    inputSchema: {
-      type: "object" as const,
-      properties: {
-        device_id: { type: "string", description: "Device ID" },
-        commands: { type: "string", description: "DSL script as JSON string with version and steps" },
+        },
+        params: {
+          type: "object",
+          description: `Script-wide parameter defaults, substituted as \${name} in steps, e.g. {"query":"shoes"}.`,
+        },
+        on_fail: {
+          type: "object",
+          description: `Script-wide failure handling, e.g. {"strategy":"retry","max_retries":2,"retry_delay_ms":1000,"fallback_strategy":{"strategy":"skip"}}; strategy is abort|skip|retry|replan|require_user.`,
+        },
+        observe: {
+          type: "boolean",
+          description: "Answer with the screen the steps ended on (its visible ui_tree, read once the screen is still). Default true; false when you do not need it.",
+        },
+        commands: {
+          type: "string",
+          description: `Older form of steps: the whole script as a JSON string ({"version":"0.2","steps":[...]}). Use steps instead.`,
+        },
       },
-      required: ["device_id", "commands"],
+      required: ["device_id"],
     },
   },
   // Test management
@@ -735,6 +893,14 @@ server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: args } = request.params;
 
+  // A device tool called without its device would reach the API as
+  // /devices/undefined/...: say what is missing instead.
+  const tool = TOOLS.find((t) => t.name === name);
+  const needsDevice = (tool?.inputSchema.required as string[] | undefined)?.includes("device_id");
+  if (needsDevice && (typeof args?.device_id !== "string" || args.device_id === "")) {
+    return errResult(new Error("device_id is required"));
+  }
+
   try {
     switch (name) {
       // Device management
@@ -854,16 +1020,19 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       // DSL execution
       case "execute_dsl": {
-        const commandsStr = args?.commands as string;
-        if (!commandsStr) throw new Error("commands is required");
-        let script: any;
-        try {
-          script = JSON.parse(commandsStr);
-        } catch {
-          throw new Error("invalid DSL JSON: " + commandsStr);
-        }
+        const script = dslScript(args ?? {});
         const body = await doPost(`/devices/${args?.device_id}/dsl/execute`, script);
-        return textResult(body);
+        const res: { content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> } =
+          textResult(trimDSLReply(body, script));
+        // A step that saved a screenshot for the agent (an observe that asked
+        // for one, or audit's annotated picture) answers with its file path.
+        // Show the picture here: otherwise the agent's next call is
+        // get_screenshot, one more round trip per batch.
+        for (const file of observedScreenshots(body)) {
+          const image = inlineImage(file);
+          if (image) res.content.push({ type: "image", ...image });
+        }
+        return res;
       }
 
       // Test management

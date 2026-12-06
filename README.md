@@ -126,19 +126,18 @@ Open the iOS Settings app, navigate to Wi-Fi, and verify the toggle exists:
 
 ```json
 {
-  "version": "0.2",
+  "device_id": "<id from list_devices>",
   "steps": [
     {"action": "open_app", "bundle_id": "com.apple.Preferences"},
-    {"action": "wait_for", "predicate": {"text": "Settings"}, "timeout_ms": 3000},
+    {"action": "wait_for", "predicate": {"text_contains": "Wi-Fi"}, "timeout_ms": 5000},
     {"action": "tap", "predicate": {"text_contains": "Wi-Fi"}},
     {"action": "wait_for", "predicate": {"type": "switch"}, "timeout_ms": 3000},
-    {"action": "assert_exists", "predicate": {"type": "switch"}},
-    {"action": "observe", "include": ["ui_tree"]}
+    {"action": "assert_exists", "predicate": {"type": "switch"}}
   ]
 }
 ```
 
-Pass this as the `commands` argument (a JSON string) to `execute_dsl` along with a `device_id` from `list_devices`.
+These are the arguments of `execute_dsl`: `steps` is a JSON array, not a string. Every call answers with the screen it ended on (the visible UI tree, read once the screen is still), so a script needs no closing `observe`. Pass `"observe": false` to skip it.
 
 ## Troubleshooting
 
@@ -146,7 +145,7 @@ Pass this as the `commands` argument (a JSON string) to `execute_dsl` along with
 
 **"Bridge not running"** — Call `start_bridge` first. The iOS bridge can take up to a minute to come up.
 
-**Screenshots not visible** — `get_screenshot` saves to `/tmp/mobai/screenshots/` by default and returns the file path. Use your assistant's file-reading capability to view them. DSL `observe` screenshots are extracted from the response and saved to the same directory.
+**Screenshots not visible** — `get_screenshot` saves to `/tmp/mobai/screenshots/` by default and returns the file path. Use your assistant's file-reading capability to view them. A screenshot a DSL step saves (an `observe` that includes one, `audit`'s annotated picture) comes back as an image in the `execute_dsl` reply.
 
 ## Development
 

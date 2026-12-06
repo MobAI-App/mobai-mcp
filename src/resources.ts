@@ -78,18 +78,16 @@ const DEVICE_AUTOMATION_REF = `<device-automation-reference>
   All device interaction goes through DSL scripts via MCP execute_dsl tool or POST /devices/{id}/dsl/execute.
 
   <script-format>
-    {"version": "0.2", "steps": [...actions...], "on_fail": {"strategy": "retry", "max_retries": 2}}
-    Every script must include "version": "0.2" and a "steps" array.
+    execute_dsl takes "steps", a JSON array of step objects (not a string), and the script-wide options below as arguments beside it, e.g. "on_fail": {"strategy": "retry", "max_retries": 2}. A .mob script or an HTTP call to /dsl/execute is the whole object: {"version": "0.2", "steps": [...actions...]} (the version may be left out).
     Optional "params": {"name": "default_value"} declares parameters. Callers supply values via the API; \${name} is substituted in step string fields at runtime.
     Optional "alerts": "accept" (or "dismiss") auto-dismisses system alerts (permission prompts, crash dialogs) that block a step: checked after a failed step and after open_app, then the step retries once. accept taps the allow-style button, dismiss the deny-style one. In-app dialogs are never touched.
     Optional "settle": true makes each tap wait for a moving target to stop first (up to 500ms), as .mob test runs do. Use it for a saved flow replayed without observing first; leave it off after an observe, where the screen is already still. It does not wait for an element to appear: use wait_for for that.
   </script-format>
 
   <important>
-    Always end scripts with these two steps to receive latest UI state:
-    {"action": "wait_for", "stable": true, "timeout_ms": 3000}
-    {"action": "observe", "include": ["ui_tree"]}
-    Adjust timeout_ms (higher after app launches or network requests). Adjust observe "include" to request only what you need: ui_tree, screenshot, ocr, activity, installed_apps.
+    Every execute_dsl call answers with the screen it ended on: its visible ui_tree, read once the screen is still. So do not end with observe or wait_for stable. Add an observe step at the end only to ask for something else (include screenshot, ocr, activity, installed_apps; a filter; compact): it replaces that answer, and the wait for a still screen still comes before it. Pass "observe": false when you do not need the screen.
+    Put no wait_for between steps on the same screen. A step does not wait for its target to appear, so after a step that opens another screen, sheet or menu, wait_for the element the next step acts on (it returns as soon as that shows).
+    Never add delay: a step returns once its action is done, and a result to wait for is a wait_for on the element it should show. Turn a picker wheel (date, time) with select_picker, not swipes.
   </important>
 
   <scroll-vs-swipe>scroll is semantic (direction = where to look); swipe is physical (direction = finger movement). Prefer scroll with to_element to find off-screen elements.</scroll-vs-swipe>
@@ -109,7 +107,9 @@ const DEVICE_AUTOMATION_REF = `<device-automation-reference>
     Deterministic mode ({"version": "0.2", "mode": "deterministic", "steps": [...]}): every observe runs. Use only when you need to capture screen state between actions within a single script (rare — prefer separate execute_dsl calls so you can reason between steps).
   </execution-modes>
 
-  <workflow>Observe screen → plan → act via execute_dsl → verify (end script with wait_for stable + observe) → repeat until done.</workflow>
+  <batching>You MUST pack as many steps as you can confidently predict into one execute_dsl call. Split only when the next step depends on screen content you haven't seen yet.</batching>
+
+  <workflow>Plan from the screen the last call answered with → act via execute_dsl, every predictable step in one call → read the screen it answers with → repeat until done.</workflow>
 
   <siri-shortcuts>
     iOS only. Before navigating through multiple screens to reach a feature, check if Siri can take you there directly. Many apps register SiriKit intents and App Shortcuts — a single siri action can replace 5-10 tap/scroll/wait steps.
@@ -337,12 +337,13 @@ const DEVICE_AUTOMATION_REF = `<device-automation-reference>
     <field name="predicate">Required unless stable is true</field>
     <field name="stable" type="bool" default="false">Wait for UI to stop changing</field>
     <field name="timeout_ms" type="int" default="10000"/>
-    <field name="poll_interval_ms" type="int" default="500">300 for stable mode</field>
+    <field name="poll_interval_ms" type="int" default="100">300 for stable mode</field>
     <note>Stable mode: use before screenshots/assertions after animations.</note>
     <example>{"action": "wait_for", "predicate": {"text": "Welcome"}, "timeout_ms": 5000}</example>
   </action>
 
   <action name="delay">
+    A fixed pause, for test scripts that must hold a moment (a timer, a video). Not for driving a device: every step returns once its action is done, and a result to wait for is a wait_for on the element it should show, which returns as soon as that shows. A picker wheel turns with select_picker, not swipes and pauses.
     <field name="duration_ms" required="yes"/>
     <example>{"action": "delay", "duration_ms": 1000}</example>
   </action>
