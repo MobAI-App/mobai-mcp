@@ -99,7 +99,7 @@ const DEVICE_AUTOMATION_REF = `<device-automation-reference>
   </observe-guidance>
 
   <ocr-fallback>
-    iOS only. When UI tree has suspiciously few elements but screen has more content (React Native, Flutter, custom-rendered apps, system dialogs like Sign in with Apple), use observe with "ocr". Returns text with tap coordinates for elements missing from UI tree, plus detected icons: unlabelled glyphs (like, share, bookmark, tab bar items) located by shape and named with a shortlist of candidates, nearest first. Icons carry "distance" NOT confidence: lower = closer match (0.3 strong, 0.7 threshold). Do not read it as a probability. OCR text and icons expose ONE coordinate pair: centerX/centerY, the point to tap. Sizes are width/height around that center; there are no corner coordinates. Trust the shortlist over a screenshot squint, but resolve ambiguous names (e.g. "bookmark|payment") from screen context. A screenshot-only observe (include: ["screenshot"]) attaches OCR text and icons automatically.
+    iOS only. When UI tree has suspiciously few elements but screen has more content (React Native, Flutter, custom-rendered apps, system dialogs like Sign in with Apple), use observe with "ocr". It finds the text on the screen and unlabelled glyphs (like, share, bookmark, tab bar items), each icon named by its shape. They come as "ocr" and "icons", one line each, the icon named by its nearest match: "Team sync" @65,794 and search @350,822, the point after @ being where to tap. Each is there only when something was found, and a filter applies to both. A screenshot comes without them unless "ocr" is in include. A ui_tree too large to send whole ends with the same text and icons, under "OCR text:" and "Icons:".
   </ocr-fallback>
 
   <execution-modes>
@@ -324,7 +324,7 @@ const DEVICE_AUTOMATION_REF = `<device-automation-reference>
     <field name="only_visible" type="bool" default="true">MUST be false when collecting data from scrollable lists/search results. MUST be true when interacting with elements — off-screen elements cannot be tapped.</field>
     <field name="compact" type="bool" default="false">Token-lean ui_tree: same elements as the full tree, formatted as flat [index] Type "label" #id [state] lines with coordinates and indentation removed (~2x fewer tokens). Use when selecting by id/index/text; keep false when you need coordinates or spatial layout.</field>
     <field name="filter">text_regex or bounds {"x","y","width","height"} to reduce output</field>
-    <note>OCR (iOS only): returns text with tap coordinates, plus detected icons named by shape (shortlist of candidates, nearest first). Useful for system dialogs and custom-rendered apps missing from UI tree. include: ["screenshot"] without ui_tree attaches OCR text and icons automatically.</note>
+    <note>OCR (iOS only): returns the text on the screen and detected icons, each with its tap point, one line each: "Team sync" @65,794, search @350,822; the filter applies to both. Useful for system dialogs and custom-rendered apps missing from UI tree. Only when "ocr" is in include.</note>
     <example>{"action": "observe", "include": ["ui_tree"], "filter": {"text_regex": "Settings|Wi-Fi"}}</example>
   </action>
 

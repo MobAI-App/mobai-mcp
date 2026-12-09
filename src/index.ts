@@ -19,6 +19,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { RESOURCES, getResourceContent } from "./resources.js";
+import { shapeObservations } from "./shape.js";
 
 const API_BASE_URL = "http://127.0.0.1:8686/api/v1";
 const DEFAULT_TIMEOUT_MS = 300000; // 5 minutes (matches Go httpClient timeout)
@@ -184,7 +185,8 @@ function endWithScreen(script: Record<string, any>) {
 }
 
 /**
- * trimDSLReply drops what an agent never reads from a DSL reply: each step's
+ * trimDSLReply shapes what each step saw (shapeObservations) and drops what
+ * an agent never reads from a DSL reply: each step's
  * timing and position fields, a success flag that is true, empty results, the
  * total time, and the metadata summary when the script's last step returned
  * the whole tree it summarises (an observe with no filter, as the summary
@@ -198,6 +200,7 @@ function trimDSLReply(body: any, script: Record<string, any>): any {
   let lastTree = false;
   steps.forEach((step, i) => {
     if (!step || typeof step !== "object") return;
+    shapeObservations(step);
     delete step.started_at_ms;
     delete step.duration_ms;
     delete step.step_index;
@@ -676,6 +679,7 @@ The "steps" parameter's description shows every action and every predicate field
   {"action":"paste_text"},
   {"action":"press_key","key":"enter"},
   {"action":"swipe","direction":"up","distance":"medium"},
+  {"action":"swipe","direction":"left","from":{"predicate":{"text":"Item"}}},
   {"action":"swipe","from_coords":{"x":200,"y":600},"to_coords":{"x":200,"y":200},"duration_ms":300},
   {"action":"scroll","direction":"down","to_element":{"predicate":{"text":"Privacy"}},"predicate":{"type":"scrollview"},"max_scrolls":10,"amount":"page"},
   {"action":"scroll","direction":"down","to_element":{"predicate":{"text":"General"},"fully_visible":true}},
@@ -697,7 +701,7 @@ The "steps" parameter's description shows every action and every predicate field
   {"action":"wait_for","predicate":{"text":"Welcome"},"timeout_ms":5000,"poll_interval_ms":100},
   {"action":"assert_exists","predicate":{"text":"Success"},"timeout_ms":3000},
   {"action":"assert_not_exists","predicate":{"text":"Error"}},
-  {"action":"assert_count","predicate":{"type":"cell"},"count":5},
+  {"action":"assert_count","predicate":{"type":"cell"},"expected":5},
   {"action":"assert_screen_changed","threshold_percent":15},
   {"action":"metrics_start","types":["system_cpu","fps"],"interval_ms":1000,"label":"login_flow","capture_logs":true,"thresholds":{"cpu_high":80,"fps_low":45}},
   {"action":"metrics_stop","format":"summary"},
