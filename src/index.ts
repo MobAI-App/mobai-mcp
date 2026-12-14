@@ -484,6 +484,10 @@ Check available skills in current work directory and load any relevant to the us
 // Tool definitions — exactly matches Go registerTools()
 // ---------------------------------------------------------------------------
 
+// TEST_RUN_DESCRIPTION is the Go server's test_run description (mcpserver/tools.go): the whole .mob
+// syntax in short form. Keep the two the same.
+const TEST_RUN_DESCRIPTION = "Run a test on a device: a project's test file (project_dir + case_path), or a test passed as script. Runs .mob tests and Maestro .yaml/.yml flows (runFlow includes, ${VAR} env). params fill ${name}/${VAR} (for Maestro the -e env, e.g. APP_ID, APP_SCHEME). Full reference: mobai://reference/testing.\nThe test runs in the background: the call answers at once with its run_id. Call test_run with run_id alone for its state (running with the step it is on, then passed, failed, stopped or error) and its result once it ends; that call waits for the end up to 45 s. run_id with stop:true stops it. One test runs on a device at a time.\n.mob, one step per line:\nT (target) = \"exact\" | ~\"partial\" | /\"regex\"/ | #accessibility_id, then any of [N] (Nth match, 0-based) type:button|input|switch|text|image|cell|scrollview bounds:top_half|bottom_half|left_half|right_half|center near \"Label\" direction:below|above|left|right|any parent_of:\"Child\" enabled:true|false visible:true|false selected:true|false value:\"exact\" value_contains:\"part\". Modifiers alone are a target too: tap type:button near \"OK\".\nP (point) = x,y (px on Android, pt on iOS) | x%,y% (may mix: 50%,980)\napp \"bundle\" [fresh] [arg:\"...\"]* [env:\"K=V\"]*   launch; fresh kills it first; arg/env for this launch only\nkill_app \"bundle\" | clear_app_data \"bundle\"\ntap T|P | double_tap T|P | two_finger_tap T | long_press T|P [duration:ms]\ntype [T →] \"text\" [clear] [keep_keyboard]   without T: the focused field\ntype_secret [T →] \"secret-id\"   a stored credential, never in the script or logs\nclear [T]   without T: the focused field\nswipe up|down|left|right [distance:short|medium|full] [duration:ms] | swipe P to P\nscroll up|down|left|right [to T [max_scrolls:N]] [in T] [distance:small|page|full]\ntoggle T on|off\ndrag T to T | drag P to P [duration:ms] [press_duration:ms] [hold_duration:ms]\ndrag_path x,y[:pressMs] x,y:moveMs ...   whole numbers, no percent\nwait_for T [timeout:ms] | wait_stable [timeout:ms] | delay ms\npress_key home|back|enter | navigate back|home | hide_keyboard\npinch T scale:F   <1 zooms out, >1 in\ncopy_text T | paste_text\nset_location lat,lon | reset_location | open_link \"url or deep link\"\nfold closed|book|open|degrees | rotate portrait|landscape|landscape-right|portrait-upside-down\nset_permissions bundle name=allow|deny|unset   simulators, Android\nselect_picker T|P \"row\"   T is the wheel, not its container\nbiometrics match|nomatch|enroll|unenroll faceid|touchid|fingerprint\nsiri \"prompt\" (iOS) | observe | screenshot [\"dir\"] | record_start | record_stop\nassert_exists T [timeout:ms] | assert_not_exists T [timeout:ms] | assert_count T expected:N | checkpoint \"name\"\nany step: on_fail:abort|skip | on_fail:retry retries:N retry_delay:ms\nextract key from T [regex:\"(...)\"] | extract key screenshot | extract key = \"literal\"   then ${key}\nif_exists T {   then steps, then \"}\" or \"} else {\", else steps, \"}\": each brace line on its own, never one line\nrepeat N times { | repeat ${n} times { | repeat while T [max:N] { | repeat until T { | repeat while js:\"expr\" {   steps, then \"}\" on its own line; ${repeat_index} inside; cap 100\neval \"js\" [store_as:key] | script \"./file.js\"   host JS with vars, http.get/post/put/delete/request, console\nrun \"./other.mob\" [key=value]*   inline another .mob file (relative to the test's file, absolute or ~)\n# comment | # Tags: a, b | # Device: name | # Timeout: ms | # On-Fail: abort|continue | # Alerts: accept|dismiss | # Param: name [= default]   then ${name}\n# ios ... # end | # android ... # end   platform blocks, not nested; lines outside run on both";
+
 const TOOLS = [
   // Device management
   {
@@ -756,16 +760,19 @@ Web predicate (context:"web") uses instead: {"css_selector":"button.submit"}.`,
   },
   {
     name: "test_run",
-    description: "Run a .mob test case on a device. The case_path is relative to the project directory. Pass params to supply values for ${name} substitution in the script.",
+    description: TEST_RUN_DESCRIPTION,
     inputSchema: {
       type: "object" as const,
       properties: {
-        project_dir: { type: "string", description: "Absolute path to the project directory" },
-        case_path: { type: "string", description: "Relative path to the .mob file within the project, e.g. auth/login.mob" },
-        device_id: { type: "string", description: "Device ID to run the test on" },
-        params: { type: "object", additionalProperties: { type: "string" }, description: "Optional key-value parameters for ${name} substitution in the script" },
+        project_dir: { type: "string", description: "Absolute path to the project directory. With script, optional: the folder its relative paths resolve against" },
+        case_path: { type: "string", description: "Relative path to the test file within the project, e.g. auth/login.mob or maestro/stack-basic.yml. Not with script" },
+        script: { type: "string", description: "A test to run as given instead of a file: .mob text, or a Maestro flow with format yaml" },
+        format: { type: "string", description: 'With script: "mob" (default) or "yaml" for a Maestro flow' },
+        device_id: { type: "string", description: "Device ID to run the test on. Not with run_id" },
+        params: { type: "object", additionalProperties: { type: "string" }, description: "Optional key-value parameters for ${name}/${VAR} substitution. For Maestro flows these are the environment variables (e.g. APP_ID, APP_SCHEME)" },
+        run_id: { type: "string", description: "The run id a started test answered with: alone, the test's state, and its result once it ends; with stop, stops it" },
+        stop: { type: "boolean", description: "With run_id: stop the test" },
       },
-      required: ["project_dir", "case_path", "device_id"],
     },
   },
   // Live app debugging via lldb-dap. iOS only. Read mobai://reference/debugging
@@ -1047,20 +1054,46 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return textResult(await doGet("/tests/projects"));
 
       case "test_run": {
-        const body: any = {
-          project_dir: args?.project_dir,
-          case_path: args?.case_path,
-          device_id: args?.device_id,
-        };
+        // A started test is read, or stopped, by its run id. A read waits for
+        // the test to end, at most 45 s: an MCP client drops a longer call.
+        if (args?.run_id) {
+          const runPath = `/tests/jobs/${encodeURIComponent(String(args.run_id))}`;
+          if (args?.stop) {
+            return textResult(await doDelete(runPath));
+          }
+          return textResult(await doGet(`${runPath}?wait=45`));
+        }
+        let params: Record<string, string> | undefined;
         const rawParams = args?.params;
         if (rawParams && typeof rawParams === "object") {
-          const params: Record<string, string> = {};
+          params = {};
           for (const [k, v] of Object.entries(rawParams as Record<string, unknown>)) {
             params[k] = String(v);
           }
-          body.params = params;
         }
-        return textResult(await doPost("/tests/cases/run", body));
+        if (args?.script) {
+          if (args?.case_path) {
+            throw new Error("pass device_id and script, without case_path");
+          }
+          return textResult(await doPost("/tests/run-flow", {
+            content: args.script,
+            format: args?.format || "mob",
+            device_id: args?.device_id,
+            base_dir: args?.project_dir,
+            params,
+            async: true,
+          }));
+        }
+        if (!args?.project_dir || !args?.case_path || !args?.device_id) {
+          throw new Error("pass project_dir, case_path and device_id, or device_id and script, or the run_id of a test you started");
+        }
+        return textResult(await doPost("/tests/cases/run", {
+          project_dir: args.project_dir,
+          case_path: args.case_path,
+          device_id: args.device_id,
+          params,
+          async: true,
+        }));
       }
 
       // Debug session
