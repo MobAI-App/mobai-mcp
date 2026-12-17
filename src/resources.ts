@@ -142,7 +142,7 @@ const DEVICE_AUTOMATION_REF = `<device-automation-reference>
   </troubleshooting>
 
   <device-leasing>
-    Do not claim devices. Most hosts do not require it, and one that does says so: a call fails with 409 CLAIM_REQUIRED. That error is the only reason to claim. A device that is missing, still connecting, or busy is not a lease problem and claiming will not fix it.
+    Do not claim devices up front. A host that requires a claim says so: a call fails with 409 CLAIM_REQUIRED. That error is the only reason to claim. A device that is missing, still connecting, or busy is not a lease problem and claiming will not fix it.
     Over MCP a CLAIM_REQUIRED failure is handled for you - the device is claimed and the call retried - so claim_device is only for reserving a device up front or setting a holder label. Over plain HTTP, POST /api/v1/devices/claim with {"device":"id","holder":"your name"} and send the returned leaseToken as X-Lease-Token on later calls.
     Release with release_device, or over HTTP POST /api/v1/devices/release with {"leaseToken":"..."} (or the token in the X-Lease-Token header). POST /api/v1/devices/renew takes the token the same way.
     A DEVICE_IN_USE error names the current holder - pick another device or wait for its lease to expire.

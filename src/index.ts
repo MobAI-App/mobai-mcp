@@ -339,6 +339,35 @@ async function doRequest(
 /** Random identity for this process, used in default holder labels and clientIds. */
 const PROCESS_IDENTITY = crypto.randomBytes(4).toString("hex");
 
+/** The names agents' MCP clients send, as people know them. */
+const KNOWN_CLIENTS: Record<string, string> = {
+  "claude-code": "Claude Code",
+  "claude-ai": "Claude",
+  "codex-mcp-client": "Codex",
+  codex: "Codex",
+  "cursor-vscode": "Cursor",
+  cursor: "Cursor",
+  opencode: "OpenCode",
+  "gemini-cli-mcp-client": "Gemini CLI",
+  "windsurf-client": "Windsurf",
+};
+
+/**
+ * defaultHolder is the claim label of an agent that named none: its MCP
+ * client, as people know it, and part of this process's identity, so two
+ * sessions of one client tell apart (and force release by holder cannot
+ * hit the other's claim).
+ */
+function defaultHolder(): string {
+  const info = server.getClientVersion() as { name?: string; title?: string } | undefined;
+  let name = (info?.title || info?.name || "").trim();
+  name = KNOWN_CLIENTS[name.toLowerCase()] ?? name;
+  // The client picks its name: keep it to a label's length.
+  const chars = Array.from(name);
+  if (chars.length > 32) name = chars.slice(0, 32).join("").trim() + "…";
+  return `${name || "MCP agent"} (${PROCESS_IDENTITY.slice(0, 4)})`;
+}
+
 /** deviceID -> lease token held by this process. */
 const leases = new Map<string, string>();
 
@@ -408,7 +437,7 @@ interface ClaimResult {
  * process and stores the lease token for auto-attach.
  */
 async function claimDevice(deviceId: string, holder: string): Promise<ClaimResult> {
-  const body: any = { holder: holder || `mcp-session-${PROCESS_IDENTITY}` };
+  const body: any = { holder: holder || defaultHolder() };
   if (deviceId) {
     body.device = deviceId;
     // Per-process-and-device clientId makes re-claiming the same device
