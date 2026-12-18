@@ -139,6 +139,12 @@ Open the iOS Settings app, navigate to Wi-Fi, and verify the toggle exists:
 
 These are the arguments of `execute_dsl`: `steps` is a JSON array, not a string. Every call answers with the screen it ended on (the visible UI tree, read once the screen is still), so a script needs no closing `observe`. Pass `"observe": false` to skip it.
 
+## Security
+
+- **Local API, loopback only.** This server talks only to the MobAI desktop app at `http://127.0.0.1:8686` and makes no other network calls. That API takes no token: the boundary is the loopback interface, so any program running as you on this computer can drive your devices through it, as it could through `adb` or `xcrun simctl`. The lease token `claim_device` returns keeps agents from taking each other's devices; it is not authentication.
+- **Script steps run code on your computer.** The `run_script` and `eval_script` DSL steps, and `.mob` tests that use them, run JavaScript on the host with your rights and network access (`http.get`, `http.post` and friends). An agent can call them like any other step; the tool description tells it to use them only when you asked for one. Review a script before you let an agent run it, and do not let an agent that reads untrusted content (web pages, emails) run them unattended.
+- **Force release.** `release_device` with `force` frees a lease another session holds. It works only when you turned on force release in MobAI, and the agent is told to ask you first.
+
 ## Troubleshooting
 
 **"Connection refused" / "Could not reach the MobAI desktop app"** — Make sure the MobAI desktop app is installed and running, and the API is reachable at `http://127.0.0.1:8686`. If you don't have it yet, download and install it from [https://mobai.run/download](https://mobai.run/download).
