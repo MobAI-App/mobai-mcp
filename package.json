@@ -1,6 +1,6 @@
 {
   "name": "mobai-mcp",
-  "version": "2.13.0",
+  "version": "4.5.0",
   "mcpName": "io.github.MobAI-App/mobai-mcp",
   "description": "MCP server for MobAI - AI-powered mobile device automation",
   "type": "module",
@@ -15,9 +15,10 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc",
     "start": "node dist/index.js",
     "dev": "tsc --watch",
+    "test": "tsc && node --test test/pipe.test.mjs test/host.test.mjs test/update.test.mjs",
     "prepublishOnly": "npm run build"
   },
   "keywords": [
@@ -44,7 +45,7 @@
     "url": "https://github.com/MobAI-App/mobai-mcp/issues"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.3"
+    "@mobai-app/cli": "4.5.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

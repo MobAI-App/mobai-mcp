@@ -6,12 +6,12 @@
     "url": "https://github.com/MobAI-App/mobai-mcp",
     "source": "github"
   },
-  "version": "2.13.0",
+  "version": "4.5.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "mobai-mcp",
-      "version": "2.13.0",
+      "version": "4.5.0",
       "transport": {
         "type": "stdio"
       }
