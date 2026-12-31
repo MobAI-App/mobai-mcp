@@ -1,6 +1,6 @@
 {
   "name": "mobai-mcp",
-  "version": "4.5.0",
+  "version": "4.6.0",
   "mcpName": "io.github.MobAI-App/mobai-mcp",
   "description": "MCP server for MobAI - AI-powered mobile device automation",
   "type": "module",
@@ -45,7 +45,7 @@
     "url": "https://github.com/MobAI-App/mobai-mcp/issues"
   },
   "dependencies": {
-    "@mobai-app/cli": "4.5.0"
+    "@mobai-app/cli": "4.6.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
